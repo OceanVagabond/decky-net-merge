@@ -9,7 +9,7 @@ Powered by [net-merge](https://github.com/net-merge/net-merge), a local per-conn
 ## Features
 
 - **Multi-Link Load Balancing:** Distribute parallel downloads (Steam game downloads, updates, browsers) across all active interfaces at once.
-- **Live Adapter Telemetry:** Monitor combined and per-adapter download/upload throughput (`Mbit/s`), active flow counts, link health (`checking` / `no internet`), and USB tether `PHONE` / `COOL` badges in real time.
+- **Live Adapter Telemetry:** Monitor combined and per-adapter download/upload throughput (`Mbit/s`), active flow counts, link health, and USB tether cooling state in real time.
 - **Game Mode:** Keeps heavy background TCP transfers off the link currently carrying low-latency UDP game or voice packets.
 - **Phone Cooling:** Automatically throttles sustained heavy traffic over mobile hotspots/USB tethers to prevent phone overheating and battery drain.
 - **Smart IPv6 Policy:** `Auto` mode falls back to IPv4 when not every active adapter supports IPv6, ensuring traffic balances across all links instead of pinning to a single IPv6 interface.
@@ -56,5 +56,5 @@ The compiled static binary is placed in `backend/out/net-merge` and packaged int
 
 ## Credits & License
 
-- Plugin code: **BSD-3-Clause** (Copyright © 2026 Albert Kalamkarov / [@OceanVagabond](https://github.com/OceanVagabond); template © Steam Deck Homebrew).
-- Bundled engine: **[net-merge](https://github.com/net-merge/net-merge)** by Rohit Mahto (**MIT License**). See [LICENSE](LICENSE) for full notices.
+- Plugin code: **MIT License** (Copyright © 2026 [@OceanVagabond](https://github.com/OceanVagabond)). See [LICENSE](LICENSE).
+- Bundled engine & template: **[net-merge](https://github.com/net-merge/net-merge)** by Rohit Mahto (MIT) and `decky-plugin-template` by Steam Deck Homebrew (BSD-3-Clause). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

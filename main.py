@@ -36,8 +36,33 @@ class Plugin:
         self._lock = asyncio.Lock()
         self._proc: asyncio.subprocess.Process | None = None
         self._watch_task: asyncio.Task[None] | None = None
+        self._autostart_task: asyncio.Task[None] | None = None
         self._stopping: bool = False
         self._last_error: str | None = None
+
+    @staticmethod
+    def _has_ipv4_default_route() -> bool:
+        try:
+            with open("/proc/net/route", "r", encoding="utf-8") as f:
+                lines = f.readlines()
+            for line in lines[1:]:
+                parts = line.split()
+                if len(parts) < 4:
+                    continue
+                iface, dest, _, flags = parts[0], parts[1], parts[2], parts[3]
+                if iface in ("lo", "net-merge"):
+                    continue
+                if dest == "00000000" and (int(flags, 16) & 0x1) != 0:
+                    return True
+        except (OSError, ValueError):
+            pass
+        return False
+
+    def _cancel_autostart(self) -> None:
+        task = self._autostart_task
+        self._autostart_task = None
+        if task is not None and not task.done():
+            task.cancel()
 
     @staticmethod
     def _clean_env() -> dict[str, str]:
@@ -554,6 +579,7 @@ class Plugin:
         return self._build_status_response()
 
     async def set_service_state(self, enable: bool) -> dict[str, Any]:
+        self._cancel_autostart()
         want = bool(enable)
         async with self._lock:
             settings = self._load_settings()
@@ -626,6 +652,30 @@ class Plugin:
             decky.logger.info("Stopping legacy external net-merge.service")
             await self._run_short_cmd("/usr/bin/systemctl", "disable", "--now", LEGACY_SERVICE_NAME)
 
+    async def _auto_start_when_ready(self) -> None:
+        try:
+            for attempt in range(23):
+                if self._stopping or self._is_proc_alive():
+                    return
+                if self._has_ipv4_default_route():
+                    async with self._lock:
+                        if self._stopping or self._is_proc_alive():
+                            return
+                        settings = self._load_settings()
+                        if not settings.get("auto_start", False):
+                            return
+                        decky.logger.info("Auto-starting net-merge on plugin load")
+                        await self._start_locked(settings)
+                    return
+                if attempt < 22:
+                    await asyncio.sleep(2.0)
+            decky.logger.info("Skipping auto-start: no IPv4 network available within 45s")
+        except asyncio.CancelledError:
+            return
+        finally:
+            if self._autostart_task is asyncio.current_task():
+                self._autostart_task = None
+
     async def _main(self) -> None:
         self._ensure_dirs()
         decky.logger.info("Net-Merge plugin initializing")
@@ -637,11 +687,16 @@ class Plugin:
             await self._run_cleanup(timeout=2.0)
             settings = self._load_settings()
             if settings.get("auto_start", False) and not self._stopping:
-                decky.logger.info("Auto-starting net-merge on plugin load")
-                await self._start_locked(settings)
+                if self._has_ipv4_default_route():
+                    decky.logger.info("Auto-starting net-merge on plugin load")
+                    await self._start_locked(settings)
+                else:
+                    decky.logger.info("Waiting for IPv4 network before auto-starting net-merge")
+                    self._autostart_task = asyncio.create_task(self._auto_start_when_ready())
 
     async def _unload(self) -> None:
         self._stopping = True
+        self._cancel_autostart()
         decky.logger.info("Net-Merge plugin unloading")
         try:
             await asyncio.wait_for(self._lock.acquire(), timeout=1.0)

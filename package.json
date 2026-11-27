@@ -23,7 +23,7 @@
     "tethering"
   ],
   "author": "OceanVagabond <https://github.com/OceanVagabond>",
-  "license": "BSD-3-Clause",
+  "license": "MIT",
   "bugs": {
     "url": "https://github.com/OceanVagabond/decky-net-merge/issues"
   },
