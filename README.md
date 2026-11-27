@@ -18,11 +18,13 @@ Powered by [net-merge](https://github.com/net-merge/net-merge), a local per-conn
 
 ## Installation
 
-### Option 1: Install via Decky Loader URL (Recommended)
+Requires [Decky Loader](https://decky.xyz) on SteamOS. Tested with Decky Loader v3.3.1 on SteamOS 3.9.5.
+
+### Option 1: Install from URL (recommended)
 
 No terminal, Desktop Mode, or SSH required:
 
-1. On your Steam Deck, open `•••` → **Decky** → ⚙️ **Settings** → **General** → enable **Developer Mode**.
+1. Open `•••` → **Decky** → **Settings** → **General** and enable **Developer Mode**.
 2. Open the **Developer** tab and select **Install Plugin from URL**.
 3. Paste the direct link to the latest release:
    ```text
@@ -32,7 +34,7 @@ No terminal, Desktop Mode, or SSH required:
 
 ### Option 2: Install from ZIP
 
-Download `decky-net-merge.zip` from the [latest GitHub Release](https://github.com/OceanVagabond/decky-net-merge/releases/latest) and install it via **Decky → Settings → Developer → Install Plugin from ZIP**.
+Download `decky-net-merge.zip` from the [latest release](https://github.com/OceanVagabond/decky-net-merge/releases/latest), then open `•••` → **Decky** → **Settings** → **Developer** → **Install Plugin from ZIP**.
 
 ## Why Root Permission (`flags: ["root"]`) Is Required
 
@@ -44,9 +46,22 @@ Download `decky-net-merge.zip` from the [latest GitHub Release](https://github.c
 
 ## Usage
 
-1. Connect your Steam Deck to two or more networks (for example, **Wi-Fi** plus **USB Tethering** from an Android/iPhone, or **Docked Ethernet** + **Wi-Fi**).
-2. Open the SteamOS Quick Access Menu (`...`) -> **Decky** -> **Net-Merge**.
-3. Enable **Net-Merge**. Parallel multi-connection traffic (such as Steam downloads) will automatically spread across all active links.
+1. Connect your Steam Deck to two or more networks, for example **Wi-Fi** plus **USB tethering** from a phone, or **docked Ethernet** plus **Wi-Fi**.
+2. Open the Quick Access Menu (`•••`) → **Decky** → **Net-Merge**.
+3. Enable **Net-Merge**. Parallel multi-connection traffic (such as Steam downloads) is spread across all active links automatically.
+
+> **iPhone tethering:** an iPhone must be paired with the Deck (tap **Trust** on the phone) and this relies on `usbmuxd`, which is included in SteamOS 3.9.5. If your SteamOS build does not ship it, iPhone tethering will not be detected; Android tethering and Ethernet do not depend on it.
+
+## Troubleshooting
+
+| What you see | What it means / what to do |
+| --- | --- |
+| **Standby**, 1 link | Net-Merge is running but only one connection is available. Connect a second one to combine speeds. |
+| *No usable network connection found* | No Wi-Fi, Ethernet, or tether with an IPv4 address yet. Connect, then switch Net-Merge on again. With **Auto-start** enabled, Net-Merge waits up to 45 s after boot for the network. |
+| *Another net-merge instance is already running* | A standalone `net-merge` (tray or service) holds the single-instance lock. Stop it first. |
+| Network feels stuck after a crash | Tap **Reset Network Routes**. From Konsole: `sudo /home/deck/homebrew/plugins/decky-net-merge/bin/net-merge cleanup`. |
+
+Logs for bug reports: `/home/deck/homebrew/data/decky-net-merge/net-merge.log` (engine, overwritten on each start) and `/home/deck/homebrew/logs/decky-net-merge/` (plugin). The [bug report form](https://github.com/OceanVagabond/decky-net-merge/issues/new?template=bug_report.yml) asks for exactly these.
 
 ## Building from Source
 

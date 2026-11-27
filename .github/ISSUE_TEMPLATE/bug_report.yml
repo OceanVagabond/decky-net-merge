@@ -1,0 +1,42 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the **Troubleshooting** section of the README first. Most problems are covered there.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Plugin version (shown in Decky), Decky Loader version, SteamOS version.
+      placeholder: "Net-Merge 1.0.1 / Decky v3.3.1 / SteamOS 3.9.5"
+    validations:
+      required: true
+  - type: dropdown
+    id: links
+    attributes:
+      label: Which connections were you combining?
+      multiple: true
+      options:
+        - Wi-Fi
+        - Ethernet / dock
+        - USB tethering (Android)
+        - USB tethering (iPhone)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Paste the output of this command in Desktop Mode (Konsole):
+        `tail -n 40 /home/deck/homebrew/data/decky-net-merge/net-merge.log; ls -t /home/deck/homebrew/logs/decky-net-merge/ | head -n 1 | xargs -I{} tail -n 40 "/home/deck/homebrew/logs/decky-net-merge/{}"`
+      render: text
