@@ -69,6 +69,25 @@ const INITIAL_STATUS: NetMergeStatus = {
   last_error: null,
 };
 
+function normalizeStatus(raw: unknown, fallback: NetMergeStatus): NetMergeStatus {
+  if (!raw || typeof raw !== "object") {
+    return fallback;
+  }
+  const obj = raw as Partial<NetMergeStatus>;
+  const ipv6: IPv6Mode = obj.ipv6 === "off" || obj.ipv6 === "on" || obj.ipv6 === "auto" ? obj.ipv6 : fallback.ipv6;
+  return {
+    active: typeof obj.active === "boolean" ? obj.active : Boolean(obj.active),
+    uptime_sec: typeof obj.uptime_sec === "number" && Number.isFinite(obj.uptime_sec) ? obj.uptime_sec : 0,
+    ipv6_state: typeof obj.ipv6_state === "string" ? obj.ipv6_state : "",
+    game_mode: Boolean(obj.game_mode),
+    phone_cooling: Boolean(obj.phone_cooling),
+    ipv6,
+    auto_start: Boolean(obj.auto_start),
+    adapters: Array.isArray(obj.adapters) ? obj.adapters : [],
+    last_error: typeof obj.last_error === "string" && obj.last_error ? obj.last_error : null,
+  };
+}
+
 function isPhoneFallback(name: string): boolean {
   const lower = name.toLowerCase();
   return (
@@ -106,7 +125,7 @@ function Content() {
     try {
       const res = await getStatus();
       if (mountedRef.current && !busyRef.current && seq === reqSeqRef.current) {
-        setStatus(res);
+        setStatus((prev) => normalizeStatus(res, prev));
       }
     } catch {
       // Avoid overwriting live state on transient poll hiccup
@@ -136,7 +155,7 @@ function Content() {
     };
   }, [refreshStatus]);
 
-  const runExclusive = async (label: string, action: () => Promise<NetMergeStatus>) => {
+  const runExclusive = async (label: string, action: () => Promise<NetMergeStatus>, onFailure?: () => void) => {
     if (busyRef.current) return;
     busyRef.current = true;
     reqSeqRef.current += 1;
@@ -145,15 +164,19 @@ function Content() {
     try {
       const next = await action();
       if (mountedRef.current) {
-        setStatus(next);
+        setStatus((prev) => normalizeStatus(next, prev));
       }
     } catch {
       if (mountedRef.current) {
         try {
           const fallback = await getStatus();
-          if (mountedRef.current) setStatus(fallback);
+          if (mountedRef.current) setStatus((prev) => normalizeStatus(fallback, prev));
         } catch {
-          setStatus((prev) => ({ ...prev, last_error: t.backendError }));
+          if (onFailure) {
+            onFailure();
+          } else {
+            setStatus((prev) => ({ ...prev, last_error: t.backendError }));
+          }
         }
       }
     } finally {
@@ -172,7 +195,11 @@ function Content() {
       last_error: null,
       adapters: checked ? prev.adapters : [],
     }));
-    void runExclusive(checked ? t.starting : t.stopping, () => setServiceState(checked));
+    void runExclusive(
+      checked ? t.starting : t.stopping,
+      () => setServiceState(checked),
+      () => setStatus((prev) => ({ ...prev, active: !checked, last_error: t.backendError })),
+    );
   };
 
   const handleSettingChange = (key: SettingKey, value: boolean | IPv6Mode) => {
@@ -190,16 +217,17 @@ function Content() {
     try {
       const next = await dismissError();
       if (mountedRef.current && !busyRef.current) {
-        setStatus(next);
+        setStatus((prev) => normalizeStatus(next, prev));
       }
     } catch {
       // ignore
     }
   };
 
-  const totalDown = status.adapters.reduce((acc, a) => acc + (a.down_mbps || 0), 0);
-  const totalUp = status.adapters.reduce((acc, a) => acc + (a.up_mbps || 0), 0);
-  const singleLinkMode = status.active && status.adapters.length === 1;
+  const adapters = Array.isArray(status.adapters) ? status.adapters : [];
+  const totalDown = adapters.reduce((acc, a) => acc + (Number(a.down_mbps) || 0), 0);
+  const totalUp = adapters.reduce((acc, a) => acc + (Number(a.up_mbps) || 0), 0);
+  const singleLinkMode = status.active && adapters.length === 1;
   const hasError = !status.active && Boolean(status.last_error);
 
   const dotColor = hasError
@@ -265,7 +293,7 @@ function Content() {
               </div>
               <span style={{ fontSize: "11px", opacity: 0.75 }}>
                 {status.active
-                  ? `${t.linksCount(status.adapters.length)}${
+                  ? `${t.linksCount(adapters.length)}${
                       status.uptime_sec > 0 ? ` · ${formatUptime(status.uptime_sec)}` : ""
                     }`
                   : t.offBadge}
@@ -364,8 +392,8 @@ function Content() {
 
       {status.active && (
         <PanelSection title={t.sectionAdapters}>
-          {status.adapters.length > 0 ? (
-            status.adapters.map((adapter) => {
+          {adapters.length > 0 ? (
+            adapters.map((adapter) => {
               const isPhone = adapter.phone || isPhoneFallback(adapter.name);
               const isCooling = adapter.cool_mbps > 0;
               const isOffline = adapter.state === "no internet";
@@ -506,8 +534,8 @@ function Content() {
                         opacity: 0.9,
                       }}
                     >
-                      <span style={{ color: "#93c5fd" }}>↓ {adapter.down_mbps.toFixed(1)} Mbit/s</span>
-                      <span style={{ color: "#c4b5fd" }}>↑ {adapter.up_mbps.toFixed(1)} Mbit/s</span>
+                      <span style={{ color: "#93c5fd" }}>↓ {Number(adapter.down_mbps ?? 0).toFixed(1)} Mbit/s</span>
+                      <span style={{ color: "#c4b5fd" }}>↑ {Number(adapter.up_mbps ?? 0).toFixed(1)} Mbit/s</span>
                     </div>
                   </Focusable>
                 </PanelSectionRow>

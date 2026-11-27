@@ -2,6 +2,8 @@ import asyncio
 from datetime import datetime, timezone
 import json
 import os
+import signal
+import socket
 from typing import Any
 
 import decky
@@ -14,7 +16,8 @@ LOG_DIR = decky.DECKY_PLUGIN_LOG_DIR
 PLUGIN_SETTINGS_PATH = os.path.join(SETTINGS_DIR, "settings.json")
 ENGINE_SETTINGS_PATH = os.path.join(RUNTIME_DIR, "settings.json")
 ENGINE_STATUS_PATH = os.path.join(RUNTIME_DIR, "status.json")
-ENGINE_LOG_PATH = os.path.join(LOG_DIR, "net-merge.log")
+ENGINE_LOG_PATH = os.path.join(RUNTIME_DIR, "net-merge.log")
+ENGINE_PID_PATH = os.path.join(RUNTIME_DIR, "engine.pid")
 
 LEGACY_SERVICE_NAME = "net-merge.service"
 VALID_IPV6_MODES = ("auto", "off", "on")
@@ -118,10 +121,131 @@ class Plugin:
         except OSError as exc:
             return -1, str(exc)
 
-    async def _run_cleanup(self) -> None:
+    @staticmethod
+    def _is_instance_lock_held() -> bool:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(0.3)
+            sock.connect(b"\0net-merge")
+            return True
+        except OSError:
+            return False
+        finally:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    @staticmethod
+    def _is_net_merge_pid(pid: int) -> bool:
+        if pid <= 1:
+            return False
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                data = f.read()
+            return b"net-merge" in data
+        except OSError:
+            return False
+
+    def _read_orphan_pids(self) -> list[int]:
+        own_pid = self._proc.pid if self._is_proc_alive() and self._proc is not None else None
+        candidates: list[int] = []
+
+        try:
+            with open(ENGINE_PID_PATH, "r", encoding="utf-8") as f:
+                raw_pid = f.read().strip()
+            if raw_pid:
+                candidates.append(int(raw_pid))
+        except (OSError, ValueError):
+            pass
+
+        try:
+            with open(ENGINE_STATUS_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and data.get("PID") is not None:
+                candidates.append(int(data["PID"]))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            pass
+
+        seen: set[int] = set()
+        result: list[int] = []
+        for pid in candidates:
+            if pid == own_pid or pid in seen:
+                continue
+            seen.add(pid)
+            if self._is_net_merge_pid(pid):
+                result.append(pid)
+        return result
+
+    @staticmethod
+    def _write_pid_file(pid: int) -> None:
+        try:
+            with open(ENGINE_PID_PATH, "w", encoding="utf-8") as f:
+                f.write(f"{pid}\n")
+        except OSError:
+            pass
+
+    @staticmethod
+    def _remove_pid_file() -> None:
+        try:
+            os.remove(ENGINE_PID_PATH)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _drop_off_marker() -> None:
+        ctl_dir = os.path.join(RUNTIME_DIR, "ctl")
+        try:
+            os.makedirs(ctl_dir, exist_ok=True)
+            with open(os.path.join(ctl_dir, "off"), "wb"):
+                pass
+        except OSError:
+            pass
+
+    async def _stop_orphan_engine(self, wait_timeout: float = 2.0) -> bool:
+        pids = self._read_orphan_pids()
+        lock_held = self._is_instance_lock_held()
+        if not pids and not lock_held:
+            self._remove_pid_file()
+            return False
+
+        decky.logger.warning(f"Stopping orphaned net-merge instance (pids={pids}, lock_held={lock_held})")
+        self._drop_off_marker()
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+        steps = max(1, int(wait_timeout / 0.1))
+        for _ in range(steps):
+            await asyncio.sleep(0.1)
+            if not self._is_instance_lock_held() and not any(self._is_net_merge_pid(pid) for pid in pids):
+                break
+
+        still_alive = [pid for pid in pids if self._is_net_merge_pid(pid)]
+        if still_alive:
+            for pid in still_alive:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            await asyncio.sleep(0.2)
+
+        self._remove_pid_file()
+        try:
+            os.remove(os.path.join(RUNTIME_DIR, "ctl", "off"))
+        except OSError:
+            pass
+        return True
+
+    async def _run_cleanup(self, timeout: float = 2.0) -> None:
+        if self._is_instance_lock_held():
+            decky.logger.warning("Skipping net-merge cleanup while single-instance lock is active")
+            return
         if not os.path.isfile(NET_MERGE_BIN):
             return
-        code, out = await self._run_short_cmd(NET_MERGE_BIN, "cleanup", timeout=5.0)
+        code, out = await self._run_short_cmd(NET_MERGE_BIN, "cleanup", timeout=timeout)
         if code != 0:
             decky.logger.warning(f"net-merge cleanup exited with {code}: {out}")
         try:
@@ -133,8 +257,12 @@ class Plugin:
 
     def _read_last_log_error(self) -> str:
         try:
-            with open(ENGINE_LOG_PATH, "r", encoding="utf-8", errors="replace") as f:
-                lines = [ln.strip() for ln in f.readlines() if ln.strip()]
+            with open(ENGINE_LOG_PATH, "rb") as f:
+                size = os.fstat(f.fileno()).st_size
+                f.seek(max(0, size - 16384))
+                raw = f.read(16384)
+            text = raw.decode("utf-8", errors="replace")
+            lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
         except OSError:
             return "net-merge exited unexpectedly"
 
@@ -225,16 +353,40 @@ class Plugin:
 
         if self._proc is proc and not self._stopping:
             self._proc = None
+            self._remove_pid_file()
             err_msg = self._read_last_log_error()
             self._last_error = err_msg
             decky.logger.error(f"net-merge exited unexpectedly (code {code}): {err_msg}")
-            await self._run_cleanup()
+            if not self._is_instance_lock_held():
+                await self._run_cleanup(timeout=2.0)
             try:
-                await decky.emit("net_merge_crashed", err_msg)
+                await asyncio.wait_for(decky.emit("net_merge_crashed", err_msg), timeout=1.0)
             except Exception:
                 pass
 
+    async def _terminate_proc(self, proc: asyncio.subprocess.Process, term_timeout: float = 1.0) -> bool:
+        if proc.returncode is not None:
+            return True
+        self._drop_off_marker()
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            return True
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=term_timeout)
+            return True
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+                await asyncio.wait_for(proc.wait(), timeout=0.5)
+            except (ProcessLookupError, asyncio.TimeoutError):
+                pass
+            return False
+
     async def _start_locked(self, settings: dict[str, Any]) -> bool:
+        if self._stopping:
+            return False
+
         if self._is_proc_alive():
             self._last_error = None
             return True
@@ -253,6 +405,11 @@ class Plugin:
                 return False
 
         self._ensure_dirs()
+        if self._is_instance_lock_held() or self._read_orphan_pids():
+            await self._stop_orphan_engine(wait_timeout=2.0)
+        if not self._is_instance_lock_held():
+            await self._run_cleanup(timeout=2.0)
+
         self._sync_engine_settings(settings)
 
         # Clear stale status and off/quit markers prior to launch
@@ -271,7 +428,9 @@ class Plugin:
             ipv6 = "auto"
         phone_cooling = "true" if settings.get("phone_cooling", False) else "false"
 
+        log_fd = None
         try:
+            log_fd = open(ENGINE_LOG_PATH, "wb")
             proc = await asyncio.create_subprocess_exec(
                 NET_MERGE_BIN,
                 "run",
@@ -285,82 +444,94 @@ class Plugin:
                 ipv6,
                 f"-phone-cooling={phone_cooling}",
                 stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
+                stdout=log_fd,
+                stderr=log_fd,
                 env=self._clean_env(),
-                start_new_session=True,
             )
         except OSError as exc:
             self._last_error = f"Failed to launch net-merge: {exc}"
             decky.logger.error(self._last_error)
             return False
+        finally:
+            if log_fd is not None:
+                try:
+                    log_fd.close()
+                except OSError:
+                    pass
 
-        self._stopping = False
         self._proc = proc
-        self._watch_task = asyncio.create_task(self._watch_process(proc))
+        self._watch_task = None
+        self._write_pid_file(proc.pid)
 
         # Wait briefly for either status.json creation or fast-fail exit (e.g. no active NICs)
         for _ in range(15):
             await asyncio.sleep(0.1)
+            if self._stopping:
+                await self._terminate_proc(proc, term_timeout=1.0)
+                self._proc = None
+                self._remove_pid_file()
+                return False
             if proc.returncode is not None:
                 self._proc = None
+                self._remove_pid_file()
                 self._last_error = self._read_last_log_error()
                 decky.logger.error(f"net-merge failed on startup: {self._last_error}")
-                await self._run_cleanup()
+                if "already running" not in (self._last_error or "").lower() and not self._is_instance_lock_held():
+                    await self._run_cleanup(timeout=2.0)
                 return False
             if self._read_engine_status() is not None:
-                self._last_error = None
-                return True
+                break
 
+        if self._stopping:
+            await self._terminate_proc(proc, term_timeout=1.0)
+            self._proc = None
+            self._remove_pid_file()
+            return False
+
+        self._watch_task = asyncio.create_task(self._watch_process(proc))
         self._last_error = None
         return True
 
-    async def _stop_locked(self) -> None:
+    async def _stop_locked(
+        self,
+        term_timeout: float = 2.0,
+        cleanup_timeout: float = 1.5,
+        keep_stopping: bool = False,
+    ) -> None:
         proc = self._proc
         watch_task = self._watch_task
         self._stopping = True
+        needs_cleanup = False
 
         if proc is not None and proc.returncode is None:
             # Drop graceful off marker and send SIGTERM so net-merge tears down TUN & routes cleanly
-            ctl_dir = os.path.join(RUNTIME_DIR, "ctl")
-            try:
-                os.makedirs(ctl_dir, exist_ok=True)
-                with open(os.path.join(ctl_dir, "off"), "wb"):
-                    pass
-            except OSError:
-                pass
-
-            try:
-                proc.terminate()
-            except ProcessLookupError:
-                pass
-
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=4.0)
-            except asyncio.TimeoutError:
-                decky.logger.warning("net-merge did not exit within 4s on SIGTERM; killing and cleaning routes")
-                try:
-                    proc.kill()
-                    await proc.wait()
-                except ProcessLookupError:
-                    pass
-                await self._run_cleanup()
+            clean_exit = await self._terminate_proc(proc, term_timeout=term_timeout)
+            if not clean_exit:
+                decky.logger.warning(
+                    f"net-merge did not exit within {term_timeout:.1f}s on SIGTERM; killing and cleaning routes"
+                )
+                needs_cleanup = True
 
         if watch_task is not None and not watch_task.done():
             watch_task.cancel()
             try:
-                await watch_task
-            except asyncio.CancelledError:
+                await asyncio.wait_for(watch_task, timeout=0.5)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
                 pass
 
         self._proc = None
         self._watch_task = None
-        self._stopping = False
+        self._remove_pid_file()
 
         try:
             os.remove(ENGINE_STATUS_PATH)
         except OSError:
             pass
+
+        if needs_cleanup:
+            await self._run_cleanup(timeout=cleanup_timeout)
+
+        self._stopping = keep_stopping
 
     def _build_status_response(self, settings: dict[str, Any] | None = None) -> dict[str, Any]:
         cfg = settings if settings is not None else self._load_settings()
@@ -459,15 +630,31 @@ class Plugin:
         self._ensure_dirs()
         decky.logger.info("Net-Merge plugin initializing")
         async with self._lock:
+            if self._stopping:
+                return
+            await self._stop_orphan_engine(wait_timeout=2.0)
             # Clean up any leftover TUN routes from a previous unclean shutdown
-            await self._run_cleanup()
+            await self._run_cleanup(timeout=2.0)
             settings = self._load_settings()
-            if settings.get("auto_start", False):
+            if settings.get("auto_start", False) and not self._stopping:
                 decky.logger.info("Auto-starting net-merge on plugin load")
                 await self._start_locked(settings)
 
     async def _unload(self) -> None:
+        self._stopping = True
         decky.logger.info("Net-Merge plugin unloading")
-        async with self._lock:
-            await self._stop_locked()
-            await self._run_cleanup()
+        try:
+            await asyncio.wait_for(self._lock.acquire(), timeout=1.0)
+        except asyncio.TimeoutError:
+            decky.logger.warning("Timed out waiting for lock during unload; forcing net-merge stop")
+            proc = self._proc
+            self._proc = None
+            if proc is not None and proc.returncode is None:
+                await self._terminate_proc(proc, term_timeout=1.5)
+            self._remove_pid_file()
+            return
+
+        try:
+            await self._stop_locked(term_timeout=2.0, cleanup_timeout=1.5, keep_stopping=True)
+        finally:
+            self._lock.release()

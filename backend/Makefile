@@ -2,7 +2,7 @@
 
 OUT_DIR := $(abspath ./out)
 SRC_DIR := ./src/net-merge
-VERSION := $(shell cd $(SRC_DIR) 2>/dev/null && git describe --tags --always 2>/dev/null || echo "decky")
+VERSION := $(shell cd $(SRC_DIR) 2>/dev/null && git describe --tags --always 2>/dev/null || echo "v0.4.0")
 
 all: $(OUT_DIR)/net-merge
 
