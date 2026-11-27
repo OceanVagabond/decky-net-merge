@@ -1,0 +1,3 @@
+[submodule "backend/src/net-merge"]
+	path = backend/src/net-merge
+	url = https://github.com/net-merge/net-merge.git

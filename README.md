@@ -1,0 +1,60 @@
+# Net-Merge for Decky Loader
+
+Combine multiple internet connections simultaneously on your Steam Deck — such as **Wi-Fi + USB Phone Tethering + Docked Ethernet** — right from the SteamOS Quick Access Menu.
+
+Powered by [net-merge](https://github.com/net-merge/net-merge), a local per-connection multi-link load balancer with **no external VPNs, proxies, or servers required**.
+
+![Net-Merge Screenshot](assets/screenshot.png)
+
+## Features
+
+- **Multi-Link Load Balancing:** Distribute parallel downloads (Steam game downloads, updates, browsers) across all active interfaces at once.
+- **Live Adapter Telemetry:** Monitor combined and per-adapter download/upload throughput (`Mbit/s`), active flow counts, link health (`checking` / `no internet`), and USB tether `PHONE` / `COOL` badges in real time.
+- **Game Mode:** Keeps heavy background TCP transfers off the link currently carrying low-latency UDP game or voice packets.
+- **Phone Cooling:** Automatically throttles sustained heavy traffic over mobile hotspots/USB tethers to prevent phone overheating and battery drain.
+- **Smart IPv6 Policy:** `Auto` mode falls back to IPv4 when not every active adapter supports IPv6, ensuring traffic balances across all links instead of pinning to a single IPv6 interface.
+- **Auto-start & Safe Teardown:** Optional boot auto-start and automatic virtual TUN route cleanup on stop, crash, or plugin unload.
+- **Bilingual UI:** English and Russian localization out of the box (automatically follows SteamOS language).
+
+## Why Root Permission (`flags: ["root"]`) Is Required
+
+`net-merge` operates at the OS network layer by creating a local virtual kernel TUN interface (`/dev/net/tun`), assigning capturing `/1` routes via Linux `netlink` (`CAP_NET_ADMIN`), and pinning outbound sockets to physical interfaces (`SO_BINDTOIFINDEX`).
+
+- No user shell commands (`shell=True`) or remote scripts are executed.
+- All configuration and runtime state stay strictly inside Decky's `DECKY_PLUGIN_SETTINGS_DIR`, `DECKY_PLUGIN_RUNTIME_DIR`, and `DECKY_PLUGIN_LOG_DIR`.
+- Stopping the toggle or unloading/uninstalling the plugin cleanly removes the TUN interface and restores standard SteamOS routing.
+
+## Usage
+
+1. Connect your Steam Deck to two or more networks (for example, **Wi-Fi** plus **USB Tethering** from an Android/iPhone, or **Docked Ethernet** + **Wi-Fi**).
+2. Open the SteamOS Quick Access Menu (`...`) -> **Decky** -> **Net-Merge**.
+3. Enable **Net-Merge**. Parallel multi-connection traffic (such as Steam downloads) will automatically spread across all active links.
+
+## Building from Source
+
+### Prerequisites
+
+- Node.js 18+ and `pnpm` v9 (`npm i -g pnpm@9`)
+- Docker (used by `decky-cli` to compile the static Linux `x86_64` Go binary in `backend/`)
+
+### Clone & Build
+
+```bash
+git clone --recurse-submodules https://github.com/OceanVagabond/decky-net-merge.git
+cd decky-net-merge
+
+# Frontend bundle
+pnpm install
+pnpm run build
+
+# Backend binary (via Decky CLI or Docker)
+docker build -t decky-net-merge-backend ./backend
+docker run --rm -v "$(pwd)/backend:/backend" decky-net-merge-backend
+```
+
+The compiled static binary is placed in `backend/out/net-merge` and packaged into `bin/net-merge` by `decky plugin build`.
+
+## Credits & License
+
+- Plugin code: **BSD-3-Clause** (Copyright © 2026 Albert Kalamkarov / [@OceanVagabond](https://github.com/OceanVagabond); template © Steam Deck Homebrew).
+- Bundled engine: **[net-merge](https://github.com/net-merge/net-merge)** by Rohit Mahto (**MIT License**). See [LICENSE](LICENSE) for full notices.
