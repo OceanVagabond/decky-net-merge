@@ -1,0 +1,86 @@
+name: Build & Release Decky Plugin
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: pnpm
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/src/net-merge/go.mod
+          cache-dependency-path: backend/src/net-merge/go.sum
+
+      - name: Verify Python backend syntax
+        run: python3 -m py_compile main.py
+
+      - name: Install frontend dependencies & build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run test
+          pnpm run build
+
+      - name: Build static Linux x86_64 net-merge binary
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          make -C backend all
+          file backend/out/net-merge
+
+      - name: Package decky-net-merge.zip
+        run: |
+          rm -rf build-stage decky-net-merge.zip
+          mkdir -p build-stage/decky-net-merge/bin build-stage/decky-net-merge/dist
+          cp dist/index.js build-stage/decky-net-merge/dist/
+          cp backend/out/net-merge build-stage/decky-net-merge/bin/net-merge
+          chmod 755 build-stage/decky-net-merge/bin/net-merge
+          cp main.py package.json plugin.json README.md LICENSE THIRD-PARTY-NOTICES.md build-stage/decky-net-merge/
+          (cd build-stage && zip -r9 ../decky-net-merge.zip decky-net-merge)
+          unzip -l decky-net-merge.zip
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: decky-net-merge
+          path: decky-net-merge.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: decky-net-merge.zip
+          body: |
+            ### Quick Install on Steam Deck (Decky Loader)
+            1. Open `•••` → **Decky** → ⚙️ **Settings** → **General** → enable **Developer Mode**.
+            2. Open **Developer** → **Install Plugin from URL** and paste:
+               ```
+               https://github.com/OceanVagabond/decky-net-merge/releases/latest/download/decky-net-merge.zip
+               ```
+            3. Click **Install**.

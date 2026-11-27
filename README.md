@@ -16,6 +16,24 @@ Powered by [net-merge](https://github.com/net-merge/net-merge), a local per-conn
 - **Auto-start & Safe Teardown:** Optional boot auto-start and automatic virtual TUN route cleanup on stop, crash, or plugin unload.
 - **Bilingual UI:** English and Russian localization out of the box (automatically follows SteamOS language).
 
+## Installation
+
+### Option 1: Install via Decky Loader URL (Recommended)
+
+No terminal, Desktop Mode, or SSH required:
+
+1. On your Steam Deck, open `•••` → **Decky** → ⚙️ **Settings** → **General** → enable **Developer Mode**.
+2. Open the **Developer** tab and select **Install Plugin from URL**.
+3. Paste the direct link to the latest release:
+   ```text
+   https://github.com/OceanVagabond/decky-net-merge/releases/latest/download/decky-net-merge.zip
+   ```
+4. Click **Install**.
+
+### Option 2: Install from ZIP
+
+Download `decky-net-merge.zip` from the [latest GitHub Release](https://github.com/OceanVagabond/decky-net-merge/releases/latest) and install it via **Decky → Settings → Developer → Install Plugin from ZIP**.
+
 ## Why Root Permission (`flags: ["root"]`) Is Required
 
 `net-merge` operates at the OS network layer by creating a local virtual kernel TUN interface (`/dev/net/tun`), assigning capturing `/1` routes via Linux `netlink` (`CAP_NET_ADMIN`), and pinning outbound sockets to physical interfaces (`SO_BINDTOIFINDEX`).
