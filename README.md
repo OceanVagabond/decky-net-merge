@@ -56,7 +56,7 @@ Download `decky-net-merge.zip` from the [latest release](https://github.com/Ocea
 
 Run the steps below once in **Desktop Mode → Konsole** (or over SSH):
 
-1. **Enable `usbmuxd` and load `ipheth`** (if `usbmuxd` is already installed on your SteamOS build, e.g. SteamOS 3.9.5):
+1. **Enable `usbmuxd` and load `ipheth`** (if `usbmuxd` is already installed on your SteamOS build):
    ```bash
    sudo modprobe ipheth
    sudo systemctl enable --now usbmuxd
