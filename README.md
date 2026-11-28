@@ -1,32 +1,49 @@
-# Net-Merge for Decky Loader
+<h1 align="center">Net-Merge for Decky Loader</h1>
 
-Combine multiple internet connections simultaneously on your Steam Deck — such as **Wi-Fi + USB Phone Tethering + Docked Ethernet** — right from the SteamOS Quick Access Menu.
+<p align="center">
+  <strong>Use all your internet connections at once on Steam Deck.</strong><br>
+  Combine Wi-Fi, USB phone tethering, and docked Ethernet from the Quick Access Menu without VPNs or proxy servers.
+</p>
 
-Powered by [net-merge](https://github.com/net-merge/net-merge), a local per-connection multi-link load balancer with **no external VPNs, proxies, or servers required**.
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#iphone-setup">iPhone Setup</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#build">Build</a>
+</p>
 
-![Net-Merge Screenshot](assets/screenshot.png)
+<p align="center">
+  <a href="https://github.com/OceanVagabond/decky-net-merge/actions/workflows/ci.yml"><img src="https://github.com/OceanVagabond/decky-net-merge/actions/workflows/ci.yml/badge.svg" height="20" alt="CI"></a>
+  <a href="https://github.com/OceanVagabond/decky-net-merge/releases"><img src="https://img.shields.io/github/v/release/OceanVagabond/decky-net-merge" height="20" alt="Latest release"></a>
+  <a href="https://github.com/OceanVagabond/decky-net-merge/releases"><img src="https://img.shields.io/github/downloads/OceanVagabond/decky-net-merge/total" height="20" alt="Downloads"></a>
+  <a href="https://github.com/OceanVagabond/decky-net-merge/blob/main/LICENSE"><img src="https://img.shields.io/github/license/OceanVagabond/decky-net-merge" height="20" alt="License"></a>
+  <img src="https://img.shields.io/badge/SteamOS-Decky%20Loader-1a9fff?logo=steamdeck&logoColor=white" height="20" alt="SteamOS Decky Loader">
+</p>
 
-## Features
+<p align="center">
+  <img src="assets/screenshot.png" width="420" alt="Net-Merge running in the SteamOS Quick Access Menu with Wi-Fi and USB tethering active">
+  <br>
+  <sub>Built on <a href="https://github.com/net-merge/net-merge">net-merge</a>. Follows your SteamOS language (EN / RU).</sub>
+</p>
 
-- **Multi-Link Load Balancing:** Distribute parallel downloads (Steam game downloads, updates, browsers) across all active interfaces at once.
-- **Live Adapter Telemetry:** Monitor combined and per-adapter download/upload throughput (`Mbit/s`), active flow counts, link health, and USB tether cooling state in real time.
-- **Game Mode:** Keeps heavy background TCP transfers off the link currently carrying low-latency UDP game or voice packets.
-- **Phone Cooling:** Automatically throttles sustained heavy traffic over mobile hotspots/USB tethers to prevent phone overheating and battery drain.
-- **Smart IPv6 Policy:** `Auto` mode falls back to IPv4 when not every active adapter supports IPv6, ensuring traffic balances across all links instead of pinning to a single IPv6 interface.
-- **Auto-start & Safe Teardown:** Optional boot auto-start and automatic virtual TUN route cleanup on stop, crash, or plugin unload.
-- **Bilingual UI:** English and Russian localization out of the box (automatically follows SteamOS language).
+Tested on **Steam Deck (SteamOS 3.9.5, Decky Loader v3.3.1)**: under a 100 MB download test the Go engine held around **27 MB RAM** and **0.4% CPU**, matching native `wlan0` speed (~9.4 MB/s through the local TUN vs ~9.3 MB/s direct).
 
-## Installation
+- **Good for:** Steam game downloads, OS updates, multi-connection browser downloads, cloud sync, torrents.
+- **Not for:** single-connection transfers. One TCP stream always stays on one interface.
 
-Requires [Decky Loader](https://decky.xyz) on SteamOS. Tested with Decky Loader v3.3.1 on SteamOS 3.9.5.
+## Install
+
+Requires [Decky Loader](https://decky.xyz) on SteamOS.
 
 ### Option 1: Install from URL (recommended)
 
-No terminal, Desktop Mode, or SSH required:
+No terminal, Desktop Mode, or SSH needed:
 
-1. Open `•••` → **Decky** → **Settings** → **General** and enable **Developer Mode**.
+1. Open `•••` → **Decky** → **Settings** → **General** and turn on **Developer Mode**.
 2. Open the **Developer** tab and select **Install Plugin from URL**.
-3. Paste the direct link to the latest release:
+3. Paste the latest release URL:
    ```text
    https://github.com/OceanVagabond/decky-net-merge/releases/latest/download/decky-net-merge.zip
    ```
@@ -36,25 +53,40 @@ No terminal, Desktop Mode, or SSH required:
 
 Download `decky-net-merge.zip` from the [latest release](https://github.com/OceanVagabond/decky-net-merge/releases/latest), then open `•••` → **Decky** → **Settings** → **Developer** → **Install Plugin from ZIP**.
 
+## Features
+
+Every new outbound connection is assigned to one of your active links, weighted by measured speed. When Steam or a browser opens multiple connections, they run across Wi-Fi, USB tethering, and Ethernet in parallel.
+
+- Live per-adapter download/upload speeds (`Mbit/s`), active flow counts, and load split bar inside the Quick Access Menu.
+- **Game Mode** keeps heavy background TCP transfers off whichever link is carrying game or voice UDP traffic.
+- **Phone Cooling** caps sustained heavy load on a phone tether so your phone doesn't overheat or drain as fast.
+- **IPv6 Auto mode** drops back to IPv4 if one of your links lacks IPv6, instead of funneling everything over a single IPv6 interface.
+- Optional boot auto-start (waits up to 45 s for Wi-Fi/DHCP after power-on instead of failing immediately).
+- English and Russian UI, chosen automatically from SteamOS language settings.
+
 ## Why Root Permission (`flags: ["root"]`) Is Required
 
-`net-merge` operates at the OS network layer by creating a local virtual kernel TUN interface (`/dev/net/tun`), assigning capturing `/1` routes via Linux `netlink` (`CAP_NET_ADMIN`), and pinning outbound sockets to physical interfaces (`SO_BINDTOIFINDEX`).
+`net-merge` creates a local virtual TUN interface (`/dev/net/tun`), adds `/1` capture routes over Linux `netlink` (`CAP_NET_ADMIN`), and binds outbound sockets to physical interfaces (`SO_BINDTOIFINDEX`).
 
-- No user shell commands (`shell=True`) or remote scripts are executed.
-- All configuration and runtime state stay strictly inside Decky's `DECKY_PLUGIN_SETTINGS_DIR`, `DECKY_PLUGIN_RUNTIME_DIR`, and `DECKY_PLUGIN_LOG_DIR`.
-- Stopping the toggle or unloading/uninstalling the plugin cleanly removes the TUN interface and restores standard SteamOS routing.
+- No user shell commands (`shell=True`) or remote scripts are run.
+- Settings, runtime files, and logs stay inside Decky's `DECKY_PLUGIN_SETTINGS_DIR`, `DECKY_PLUGIN_RUNTIME_DIR`, and `DECKY_PLUGIN_LOG_DIR`.
+- Turning the toggle off or unloading the plugin tears down the TUN interface and restores normal SteamOS routes.
 
 ## Usage
 
-1. Connect your Steam Deck to two or more networks, for example **Wi-Fi** plus **USB tethering** from a phone, or **docked Ethernet** plus **Wi-Fi**.
-2. Open the Quick Access Menu (`•••`) → **Decky** → **Net-Merge**.
-3. Enable **Net-Merge**. Parallel multi-connection traffic (such as Steam downloads) is spread across all active links automatically.
+1. Connect your Steam Deck to two or more networks (for example Wi-Fi + USB tethering, or docked Ethernet + Wi-Fi).
+2. Open `•••` → **Decky** → **Net-Merge**.
+3. Turn **Net-Merge** on.
 
-### iPhone USB Tethering (SteamOS Setup)
+### iPhone Setup
 
-**Android USB tethering** and **Ethernet** (dock or USB-LAN) work out of the box on SteamOS. **iPhone USB tethering** requires the `usbmuxd` daemon to be running (the `ipheth` kernel driver is already built into SteamOS). Net-Merge intentionally does not modify the read-only SteamOS system partition or install system packages automatically.
+**Android USB tethering** and **Ethernet** (dock or USB-LAN) work out of the box on SteamOS. **iPhone USB tethering** needs the `usbmuxd` daemon running (the `ipheth` kernel driver is already built into SteamOS). Net-Merge does not touch the read-only SteamOS system partition or install system packages for you.
 
-Run the steps below once in **Desktop Mode → Konsole** (or over SSH):
+<details>
+<summary><strong>Step-by-step iPhone USB tethering setup for SteamOS</strong></summary>
+<br>
+
+Run these commands once in **Desktop Mode → Konsole** (or over SSH):
 
 1. **Enable `usbmuxd` and load `ipheth`** (if `usbmuxd` is already installed on your SteamOS build):
    ```bash
@@ -74,19 +106,56 @@ Run the steps below once in **Desktop Mode → Konsole** (or over SSH):
 
 > **Note:** Major SteamOS updates overwrite the root filesystem, so you may need to reinstall `usbmuxd` after an OS upgrade. Once `usbmuxd` is installed and enabled, `ipheth` normally loads automatically when the iPhone is plugged in; if it does not appear after a reboot, run `sudo modprobe ipheth`.
 
+</details>
+
 ## Troubleshooting
 
-| What you see | What it means / what to do |
-| --- | --- |
-| **Standby**, 1 link | Net-Merge is running but only one connection is available. Connect a second one to combine speeds. |
-| iPhone USB tether does not appear | iOS requires `usbmuxd` and pairing. Follow [iPhone USB Tethering](#iphone-usb-tethering-steamos-setup). |
-| *No usable network connection found* | No Wi-Fi, Ethernet, or tether with an IPv4 address yet. Connect, then switch Net-Merge on again. With **Auto-start** enabled, Net-Merge waits up to 45 s after boot for the network. |
-| *Another net-merge instance is already running* | A standalone `net-merge` (tray or service) holds the single-instance lock. Stop it first. |
-| Network feels stuck after a crash | Tap **Reset Network Routes**. From Konsole: `sudo /home/deck/homebrew/plugins/decky-net-merge/bin/net-merge cleanup`. |
+<details>
+<summary><strong>Status shows Standby (1 link)</strong></summary>
 
-Logs for bug reports: `/home/deck/homebrew/data/decky-net-merge/net-merge.log` (engine, overwritten on each start) and `/home/deck/homebrew/logs/decky-net-merge/` (plugin). The [bug report form](https://github.com/OceanVagabond/decky-net-merge/issues/new?template=bug_report.yml) asks for exactly these.
+Net-Merge is running, but only one link is up right now. Plug in or connect a second network to combine speeds.
 
-## Building from Source
+</details>
+
+<details>
+<summary><strong>iPhone USB tether does not appear</strong></summary>
+
+iOS tethering needs `usbmuxd` and device pairing (**Trust This Computer**). Follow the [iPhone Setup](#iphone-setup) steps above. Android tethering and Ethernet don't need any extra setup.
+
+</details>
+
+<details>
+<summary><strong>No usable network connection found</strong></summary>
+
+None of your adapters have an IPv4 address yet. Connect to Wi-Fi, Ethernet, or a tether and switch **Net-Merge** back on. With **Auto-start on boot** enabled, the plugin waits up to 45 s for a network route before giving up.
+
+</details>
+
+<details>
+<summary><strong>Another net-merge instance is already running</strong></summary>
+
+A standalone `net-merge` process (CLI or tray) already holds the `@net-merge` socket. Stop that process first, then turn the plugin on.
+
+</details>
+
+<details>
+<summary><strong>Network feels stuck after a crash</strong></summary>
+
+Tap **Reset Network Routes** at the bottom of the plugin panel, or run in Konsole:
+
+```bash
+sudo /home/deck/homebrew/plugins/decky-net-merge/bin/net-merge cleanup
+```
+
+</details>
+
+Logs: `/home/deck/homebrew/data/decky-net-merge/net-merge.log` (engine) and `/home/deck/homebrew/logs/decky-net-merge/` (plugin). Please include them if you open a [bug report](https://github.com/OceanVagabond/decky-net-merge/issues/new?template=bug_report.yml).
+
+## Build
+
+<details>
+<summary><strong>Build from source (Node.js / pnpm + Docker)</strong></summary>
+<br>
 
 ### Prerequisites
 
@@ -103,12 +172,14 @@ cd decky-net-merge
 pnpm install
 pnpm run build
 
-# Backend binary (via Decky CLI or Docker)
+# Backend static binary (via Decky CLI or Docker)
 docker build -t decky-net-merge-backend ./backend
 docker run --rm -v "$(pwd)/backend:/backend" decky-net-merge-backend
 ```
 
 The compiled static binary is placed in `backend/out/net-merge` and packaged into `bin/net-merge` by `decky plugin build`.
+
+</details>
 
 ## Credits & License
 
