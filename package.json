@@ -1,6 +1,6 @@
 {
   "name": "decky-net-merge",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Decky Loader plugin to combine Wi-Fi, USB tethering, and Ethernet connections simultaneously using net-merge",
   "type": "module",
   "scripts": {
@@ -30,7 +30,7 @@
   "homepage": "https://github.com/OceanVagabond/decky-net-merge#readme",
   "devDependencies": {
     "@decky/rollup": "^1.0.2",
-    "@decky/ui": "^4.11.0",
+    "@decky/ui": "^5.0.2",
     "@rollup/rollup-linux-x64-musl": "^4.53.3",
     "@types/react": "19.1.1",
     "@types/react-dom": "19.1.1",
