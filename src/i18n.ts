@@ -148,18 +148,13 @@ export function getTranslations(): Translations {
 }
 
 export function formatUptime(sec: number, locale: Locale = "en"): string {
-  const sTotal = Math.max(0, Math.floor(sec));
-  const h = Math.floor(sTotal / 3600);
-  const m = Math.floor((sTotal % 3600) / 60);
-  const s = sTotal % 60;
-  if (locale === "ru") {
-    if (h > 0) return `${h}ч ${m}м`;
-    if (m > 0) return `${m}м`;
-    return `${s}с`;
-  }
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m`;
-  return `${s}s`;
+  const total = Math.max(0, Math.floor(sec));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const [uH, uM, uS] = locale === "ru" ? ["ч", "м", "с"] : ["h", "m", "s"];
+  if (h > 0) return `${h}${uH} ${m}${uM}`;
+  if (m > 0) return `${m}${uM}`;
+  return `${total % 60}${uS}`;
 }
 
 export function formatIpv6State(raw: string, t: Translations): string | null {

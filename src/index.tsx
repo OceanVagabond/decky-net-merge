@@ -1,4 +1,4 @@
-import { CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { addEventListener, callable, removeEventListener } from "@decky/api";
 import {
   ButtonItem,
@@ -11,13 +11,13 @@ import {
   ToggleField,
 } from "@decky/ui";
 import {
-  FaExclamationTriangle,
   FaEthernet,
+  FaExclamationTriangle,
   FaMobileAlt,
   FaNetworkWired,
   FaWifi,
 } from "react-icons/fa";
-import { formatIpv6State, formatUptime, getTranslations } from "./i18n";
+import { formatIpv6State, formatUptime, getTranslations, Translations } from "./i18n";
 
 type IPv6Mode = "auto" | "off" | "on";
 type SettingKey = "game_mode" | "phone_cooling" | "ipv6" | "auto_start";
@@ -26,16 +26,12 @@ interface AdapterInfo {
   name: string;
   ip: string;
   state: string;
-  state6: string;
   down_mbps: number;
   up_mbps: number;
-  merged_mbps: number;
   active_flows: number;
-  total_flows: number;
   weight: number;
   phone: boolean;
   cool_mbps: number;
-  limit_mbps: number;
 }
 
 interface NetMergeStatus {
@@ -50,7 +46,7 @@ interface NetMergeStatus {
   last_error: string | null;
 }
 
-const COLORS = {
+const C = {
   textPrimary: "#ffffff",
   textBody: "#dcdedf",
   textMuted: "#8b929a",
@@ -65,8 +61,74 @@ const COLORS = {
   errorBg: "rgba(217, 83, 79, 0.14)",
 } as const;
 
-const TABULAR_NUMS: CSSProperties = {
-  fontVariantNumeric: "tabular-nums",
+const S: Record<string, CSSProperties> = {
+  tabular: { fontVariantNumeric: "tabular-nums" },
+  toggleDesc: { display: "inline-flex", alignItems: "center", gap: "6px", fontVariantNumeric: "tabular-nums" },
+  errorBox: {
+    width: "100%",
+    padding: "8px 10px",
+    borderRadius: "4px",
+    borderLeft: `3px solid ${C.statusError}`,
+    background: C.errorBg,
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "8px",
+    boxSizing: "border-box",
+    cursor: "pointer",
+  },
+  errorText: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    fontSize: "12px",
+    color: C.textBody,
+    lineHeight: 1.35,
+    wordBreak: "break-word",
+  },
+  combinedBar: {
+    width: "100%",
+    padding: "8px 12px",
+    borderRadius: "4px",
+    background: C.surface,
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+    gap: "8px",
+    boxSizing: "border-box",
+    fontVariantNumeric: "tabular-nums",
+  },
+  card: {
+    width: "100%",
+    padding: "10px 12px",
+    borderRadius: "4px",
+    background: C.surface,
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    boxSizing: "border-box",
+  },
+  rowBetween: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" },
+  cardHeaderLeft: { display: "flex", alignItems: "center", gap: "7px", minWidth: 0 },
+  adapterName: {
+    fontSize: "14px",
+    fontWeight: 600,
+    color: C.textPrimary,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  metricsRow: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+    gap: "8px",
+    paddingTop: "6px",
+    borderTop: `1px solid ${C.divider}`,
+    fontVariantNumeric: "tabular-nums",
+  },
+  weightTrack: { width: "100%", height: "3px", borderRadius: "2px", background: C.track, overflow: "hidden" },
+  hint: { width: "100%", fontSize: "11px", color: C.textMuted, lineHeight: 1.4, paddingTop: "2px" },
 };
 
 const getStatus = callable<[], NetMergeStatus>("get_status");
@@ -87,44 +149,7 @@ const INITIAL_STATUS: NetMergeStatus = {
   last_error: null,
 };
 
-function normalizeStatus(raw: unknown, fallback: NetMergeStatus): NetMergeStatus {
-  if (!raw || typeof raw !== "object") {
-    return fallback;
-  }
-  const obj = raw as Partial<NetMergeStatus>;
-  const ipv6: IPv6Mode = obj.ipv6 === "off" || obj.ipv6 === "on" || obj.ipv6 === "auto" ? obj.ipv6 : fallback.ipv6;
-  return {
-    active: typeof obj.active === "boolean" ? obj.active : Boolean(obj.active),
-    uptime_sec: typeof obj.uptime_sec === "number" && Number.isFinite(obj.uptime_sec) ? obj.uptime_sec : 0,
-    ipv6_state: typeof obj.ipv6_state === "string" ? obj.ipv6_state : "",
-    game_mode: Boolean(obj.game_mode),
-    phone_cooling: Boolean(obj.phone_cooling),
-    ipv6,
-    auto_start: Boolean(obj.auto_start),
-    adapters: Array.isArray(obj.adapters) ? obj.adapters : [],
-    last_error: typeof obj.last_error === "string" && obj.last_error ? obj.last_error : null,
-  };
-}
-
-function isPhoneFallback(name: string): boolean {
-  const lower = name.toLowerCase();
-  return (
-    lower.startsWith("usb") ||
-    lower.startsWith("rndis") ||
-    lower.startsWith("wwan") ||
-    lower.startsWith("iph")
-  );
-}
-
-function getAdapterIcon(adapter: AdapterInfo) {
-  if (adapter.phone || isPhoneFallback(adapter.name)) {
-    return <FaMobileAlt size={13} color={COLORS.textBody} style={{ flexShrink: 0 }} />;
-  }
-  if (adapter.name.toLowerCase().startsWith("wl")) {
-    return <FaWifi size={13} color={COLORS.textBody} style={{ flexShrink: 0 }} />;
-  }
-  return <FaEthernet size={13} color={COLORS.textBody} style={{ flexShrink: 0 }} />;
-}
+const isPhoneIface = (a: AdapterInfo) => a.phone || /^(usb|rndis|wwan|iph)/i.test(a.name);
 
 function StatusDot({ color }: { color: string }) {
   return (
@@ -141,93 +166,130 @@ function StatusDot({ color }: { color: string }) {
   );
 }
 
+function SpeedValue({ down, up, large }: { down: number; up: number; large?: boolean }) {
+  return (
+    <span style={{ fontSize: large ? "13px" : "12px", color: large ? C.textPrimary : C.textBody, fontWeight: large ? 600 : 500 }}>
+      <span style={{ color: C.textMuted, fontWeight: 400 }}>↓ </span>
+      {down.toFixed(1)}
+      <span style={{ color: C.textMuted, fontWeight: 400 }}> · ↑ </span>
+      {up.toFixed(1)}
+      <span style={{ fontSize: large ? "11px" : "10px", color: C.textMuted, fontWeight: 400 }}> Mbit/s</span>
+    </span>
+  );
+}
+
+function AdapterCard({
+  adapter,
+  totalWeight,
+  multiLink,
+  t,
+}: {
+  adapter: AdapterInfo;
+  totalWeight: number;
+  multiLink: boolean;
+  t: Translations;
+}) {
+  const isPhone = isPhoneIface(adapter);
+  const isCooling = adapter.cool_mbps > 0;
+  const isOffline = adapter.state === "no internet";
+  const isChecking = adapter.state === "checking";
+  const sharePct = Math.round((Math.max(0.05, adapter.weight || 0) / (totalWeight || 1)) * 100);
+  const Icon = isPhone ? FaMobileAlt : adapter.name.toLowerCase().startsWith("wl") ? FaWifi : FaEthernet;
+  const badgeColor = isOffline ? C.statusError : isCooling ? C.statusStandby : C.textMuted;
+  const badgeText = isOffline
+    ? t.adapterOffline
+    : isChecking
+      ? t.adapterChecking
+      : isCooling
+        ? t.adapterCooling(adapter.cool_mbps)
+        : t.flowsCount(adapter.active_flows);
+
+  return (
+    <div style={S.card}>
+      <div style={S.rowBetween}>
+        <div style={S.cardHeaderLeft}>
+          <Icon size={13} color={C.textBody} style={{ flexShrink: 0 }} />
+          <span style={S.adapterName}>{adapter.name}</span>
+          {isPhone && <span style={{ fontSize: "11px", color: C.textMuted, flexShrink: 0 }}>{t.adapterPhone}</span>}
+          {(isOffline || isChecking) && <StatusDot color={isOffline ? C.statusError : C.statusStandby} />}
+        </div>
+        {adapter.ip && <span style={{ fontSize: "11px", color: C.textMuted, flexShrink: 0, ...S.tabular }}>{adapter.ip}</span>}
+      </div>
+
+      <div style={S.metricsRow}>
+        <SpeedValue down={adapter.down_mbps} up={adapter.up_mbps} />
+        <span style={{ fontSize: "11px", color: badgeColor, flexShrink: 0 }}>{badgeText}</span>
+      </div>
+
+      {multiLink && (
+        <div style={S.weightTrack}>
+          <div style={{ width: `${Math.max(4, Math.min(100, sharePct))}%`, height: "100%", background: C.steamBlue }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Content() {
   const t = useMemo(() => getTranslations(), []);
   const [status, setStatus] = useState<NetMergeStatus>(INITIAL_STATUS);
   const [pendingText, setPendingText] = useState<string | null>(null);
-
-  const mountedRef = useRef<boolean>(true);
   const busyRef = useRef<boolean>(false);
-  const reqSeqRef = useRef<number>(0);
-
   const isBusy = pendingText !== null;
 
-  const refreshStatus = useCallback(async () => {
-    if (busyRef.current) return;
-    const seq = ++reqSeqRef.current;
-    try {
-      const res = await getStatus();
-      if (mountedRef.current && !busyRef.current && seq === reqSeqRef.current) {
-        setStatus((prev) => normalizeStatus(res, prev));
-      }
-    } catch {
-      // Avoid overwriting live state on transient poll hiccup
-    }
-  }, []);
-
   useEffect(() => {
-    mountedRef.current = true;
-    refreshStatus();
-    const timer = setInterval(refreshStatus, 2000);
+    let active = true;
+
+    const poll = async () => {
+      if (busyRef.current) return;
+      try {
+        const res = await getStatus();
+        if (!active || busyRef.current) return;
+        if (res) setStatus({ ...INITIAL_STATUS, ...res });
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+
+    void poll();
+    const timer = setInterval(() => void poll(), 2000);
 
     const onCrash = (errMsg: string) => {
-      if (!mountedRef.current) return;
-      setStatus((prev) => ({
-        ...prev,
-        active: false,
-        adapters: [],
-        last_error: errMsg || prev.last_error,
-      }));
+      if (!active) return;
+      setStatus((prev) => ({ ...prev, active: false, adapters: [], last_error: errMsg || prev.last_error }));
     };
     addEventListener<[string]>("net_merge_crashed", onCrash);
 
     return () => {
-      mountedRef.current = false;
+      active = false;
       clearInterval(timer);
       removeEventListener<[string]>("net_merge_crashed", onCrash);
     };
-  }, [refreshStatus]);
+  }, []);
 
-  const runExclusive = async (label: string, action: () => Promise<NetMergeStatus>, onFailure?: () => void) => {
+  const runExclusive = async (
+    label: string,
+    action: () => Promise<NetMergeStatus>,
+    onFailure?: () => void,
+  ) => {
     if (busyRef.current) return;
     busyRef.current = true;
-    reqSeqRef.current += 1;
     setPendingText(label);
-
     try {
       const next = await action();
-      if (mountedRef.current) {
-        setStatus((prev) => normalizeStatus(next, prev));
-      }
+      if (next) setStatus({ ...INITIAL_STATUS, ...next });
     } catch {
-      if (mountedRef.current) {
-        try {
-          const fallback = await getStatus();
-          if (mountedRef.current) setStatus((prev) => normalizeStatus(fallback, prev));
-        } catch {
-          if (onFailure) {
-            onFailure();
-          } else {
-            setStatus((prev) => ({ ...prev, last_error: t.backendError }));
-          }
-        }
-      }
+      if (onFailure) onFailure();
+      else setStatus((prev) => ({ ...prev, last_error: t.backendError }));
     } finally {
       busyRef.current = false;
-      if (mountedRef.current) {
-        setPendingText(null);
-      }
+      setPendingText(null);
     }
   };
 
   const handleServiceToggle = (checked: boolean) => {
     if (busyRef.current) return;
-    setStatus((prev) => ({
-      ...prev,
-      active: checked,
-      last_error: null,
-      adapters: checked ? prev.adapters : [],
-    }));
+    setStatus((prev) => ({ ...prev, active: checked, last_error: null, adapters: checked ? prev.adapters : [] }));
     void runExclusive(
       checked ? t.starting : t.stopping,
       () => setServiceState(checked),
@@ -241,36 +303,31 @@ function Content() {
     void runExclusive(t.applying, () => updateSetting(key, value));
   };
 
-  const handleResetRoutes = () => {
-    void runExclusive(t.resetting, () => resetRoutes());
-  };
-
   const handleDismissError = async () => {
     setStatus((prev) => ({ ...prev, last_error: null }));
     try {
       const next = await dismissError();
-      if (mountedRef.current && !busyRef.current) {
-        setStatus((prev) => normalizeStatus(next, prev));
-      }
+      if (!busyRef.current && next) setStatus({ ...INITIAL_STATUS, ...next });
     } catch {
-      // ignore
+      // Ignore
     }
   };
 
-  const adapters = Array.isArray(status.adapters) ? status.adapters : [];
-  const totalDown = adapters.reduce((acc, a) => acc + (Number(a.down_mbps) || 0), 0);
-  const totalUp = adapters.reduce((acc, a) => acc + (Number(a.up_mbps) || 0), 0);
+  const { adapters } = status;
+  const totalDown = adapters.reduce((s, a) => s + a.down_mbps, 0);
+  const totalUp = adapters.reduce((s, a) => s + a.up_mbps, 0);
+  const totalWeight = adapters.reduce((s, a) => s + Math.max(0.05, a.weight || 0), 0);
   const multiLinkMode = status.active && adapters.length > 1;
   const singleLinkMode = status.active && adapters.length === 1;
   const hasError = !status.active && Boolean(status.last_error);
 
   const dotColor = hasError
-    ? COLORS.statusError
+    ? C.statusError
     : status.active
       ? singleLinkMode
-        ? COLORS.statusStandby
-        : COLORS.statusActive
-      : COLORS.statusOff;
+        ? C.statusStandby
+        : C.statusActive
+      : C.statusOff;
 
   const statusParts: string[] = [];
   if (pendingText) {
@@ -279,18 +336,11 @@ function Content() {
     statusParts.push(t.statusError);
   } else if (status.active) {
     statusParts.push(singleLinkMode ? t.statusSingleLink : t.statusActive);
-    if (!singleLinkMode) {
-      statusParts.push(t.linksCount(adapters.length));
-    }
-    if (status.uptime_sec > 0) {
-      statusParts.push(formatUptime(status.uptime_sec, t.locale));
-    }
+    if (!singleLinkMode) statusParts.push(t.linksCount(adapters.length));
+    if (status.uptime_sec > 0) statusParts.push(formatUptime(status.uptime_sec, t.locale));
   } else {
     statusParts.push(t.statusDisabled);
   }
-
-  const ipv6StatusHint = status.active ? formatIpv6State(status.ipv6_state, t) : null;
-  const totalWeight = adapters.reduce((acc, a) => acc + Math.max(0.05, Number(a.weight) || 0), 0);
 
   return (
     <>
@@ -299,14 +349,7 @@ function Content() {
           <ToggleField
             label={t.netMergeLabel}
             description={
-              <span
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  ...TABULAR_NUMS,
-                }}
-              >
+              <span style={S.toggleDesc}>
                 <StatusDot color={dotColor} />
                 <span>{statusParts.join(" · ")}</span>
               </span>
@@ -322,65 +365,22 @@ function Content() {
             <Focusable
               onActivate={() => void handleDismissError()}
               onClick={() => void handleDismissError()}
-              style={{
-                width: "100%",
-                padding: "8px 10px",
-                borderRadius: "4px",
-                borderLeft: `3px solid ${COLORS.statusError}`,
-                background: COLORS.errorBg,
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: "8px",
-                boxSizing: "border-box",
-                cursor: "pointer",
-              }}
+              style={S.errorBox}
             >
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  fontSize: "12px",
-                  color: COLORS.textBody,
-                  lineHeight: 1.35,
-                  wordBreak: "break-word",
-                }}
-              >
-                <FaExclamationTriangle size={12} color={COLORS.statusError} style={{ flexShrink: 0 }} />
+              <div style={S.errorText}>
+                <FaExclamationTriangle size={12} color={C.statusError} style={{ flexShrink: 0 }} />
                 <span>{status.last_error}</span>
               </div>
-              <span style={{ fontSize: "11px", color: COLORS.textMuted, flexShrink: 0 }}>
-                {t.dismissBtn}
-              </span>
+              <span style={{ fontSize: "11px", color: C.textMuted, flexShrink: 0 }}>{t.dismissBtn}</span>
             </Focusable>
           </PanelSectionRow>
         )}
 
         {multiLinkMode && (
           <PanelSectionRow>
-            <div
-              style={{
-                width: "100%",
-                padding: "8px 12px",
-                borderRadius: "4px",
-                background: COLORS.surface,
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "baseline",
-                gap: "8px",
-                boxSizing: "border-box",
-                ...TABULAR_NUMS,
-              }}
-            >
-              <span style={{ fontSize: "11px", color: COLORS.textMuted }}>{t.combinedLabel}</span>
-              <span style={{ fontSize: "13px", color: COLORS.textPrimary, fontWeight: 600 }}>
-                <span style={{ color: COLORS.textMuted, fontWeight: 400 }}>↓ </span>
-                {totalDown.toFixed(1)}
-                <span style={{ color: COLORS.textMuted, fontWeight: 400 }}> · ↑ </span>
-                {totalUp.toFixed(1)}
-                <span style={{ fontSize: "11px", color: COLORS.textMuted, fontWeight: 400 }}> Mbit/s</span>
-              </span>
+            <div style={S.combinedBar}>
+              <span style={{ fontSize: "11px", color: C.textMuted }}>{t.combinedLabel}</span>
+              <SpeedValue down={totalDown} up={totalUp} large />
             </div>
           </PanelSectionRow>
         )}
@@ -390,167 +390,20 @@ function Content() {
         <PanelSection title={t.sectionAdapters}>
           {adapters.length > 0 ? (
             <>
-              {adapters.map((adapter, idx) => {
-                const isPhone = adapter.phone || isPhoneFallback(adapter.name);
-                const isCooling = adapter.cool_mbps > 0;
-                const isOffline = adapter.state === "no internet";
-                const isChecking = adapter.state === "checking";
-                const sharePct = Math.round((Math.max(0.05, Number(adapter.weight) || 0) / (totalWeight || 1)) * 100);
-
-                return (
-                  <PanelSectionRow key={adapter.name || idx}>
-                    <div
-                      style={{
-                        width: "100%",
-                        padding: "10px 12px",
-                        borderRadius: "4px",
-                        background: COLORS.surface,
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: "6px",
-                        boxSizing: "border-box",
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          gap: "8px",
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "7px",
-                            minWidth: 0,
-                          }}
-                        >
-                          {getAdapterIcon(adapter)}
-                          <span
-                            style={{
-                              fontSize: "14px",
-                              fontWeight: 600,
-                              color: COLORS.textPrimary,
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {adapter.name}
-                          </span>
-                          {isPhone && (
-                            <span style={{ fontSize: "11px", color: COLORS.textMuted, flexShrink: 0 }}>
-                              {t.adapterPhone}
-                            </span>
-                          )}
-                          {(isOffline || isChecking) && (
-                            <StatusDot color={isOffline ? COLORS.statusError : COLORS.statusStandby} />
-                          )}
-                        </div>
-
-                        {adapter.ip && (
-                          <span
-                            style={{
-                              fontSize: "11px",
-                              color: COLORS.textMuted,
-                              flexShrink: 0,
-                              ...TABULAR_NUMS,
-                            }}
-                          >
-                            {adapter.ip}
-                          </span>
-                        )}
-                      </div>
-
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "baseline",
-                          gap: "8px",
-                          paddingTop: "6px",
-                          borderTop: `1px solid ${COLORS.divider}`,
-                          ...TABULAR_NUMS,
-                        }}
-                      >
-                        <span style={{ fontSize: "12px", color: COLORS.textBody, fontWeight: 500 }}>
-                          <span style={{ color: COLORS.textMuted, fontWeight: 400 }}>↓ </span>
-                          {Number(adapter.down_mbps ?? 0).toFixed(1)}
-                          <span style={{ color: COLORS.textMuted, fontWeight: 400 }}> · ↑ </span>
-                          {Number(adapter.up_mbps ?? 0).toFixed(1)}
-                          <span style={{ fontSize: "10px", color: COLORS.textMuted, fontWeight: 400 }}> Mbit/s</span>
-                        </span>
-
-                        <span
-                          style={{
-                            fontSize: "11px",
-                            color: isOffline
-                              ? COLORS.statusError
-                              : isCooling
-                                ? COLORS.statusStandby
-                                : COLORS.textMuted,
-                            flexShrink: 0,
-                          }}
-                        >
-                          {isOffline
-                            ? t.adapterOffline
-                            : isChecking
-                              ? t.adapterChecking
-                              : isCooling
-                                ? t.adapterCooling(adapter.cool_mbps)
-                                : t.flowsCount(adapter.active_flows)}
-                        </span>
-                      </div>
-
-                      {multiLinkMode && (
-                        <div
-                          style={{
-                            width: "100%",
-                            height: "3px",
-                            borderRadius: "2px",
-                            background: COLORS.track,
-                            overflow: "hidden",
-                          }}
-                        >
-                          <div
-                            style={{
-                              width: `${Math.max(4, Math.min(100, sharePct))}%`,
-                              height: "100%",
-                              background: COLORS.steamBlue,
-                            }}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  </PanelSectionRow>
-                );
-              })}
-
+              {adapters.map((adapter, idx) => (
+                <PanelSectionRow key={adapter.name || idx}>
+                  <AdapterCard adapter={adapter} totalWeight={totalWeight} multiLink={multiLinkMode} t={t} />
+                </PanelSectionRow>
+              ))}
               {singleLinkMode && (
                 <PanelSectionRow>
-                  <div
-                    style={{
-                      width: "100%",
-                      fontSize: "11px",
-                      fontWeight: 400,
-                      color: COLORS.textMuted,
-                      lineHeight: 1.4,
-                      paddingTop: "2px",
-                      boxSizing: "border-box",
-                    }}
-                  >
-                    {t.singleLinkHint}
-                  </div>
+                  <div style={S.hint}>{t.singleLinkHint}</div>
                 </PanelSectionRow>
               )}
             </>
           ) : (
             <PanelSectionRow>
-              <div style={{ fontSize: "12px", color: COLORS.textMuted, padding: "4px 0" }}>
-                {t.waitingAdapters}
-              </div>
+              <div style={{ fontSize: "12px", color: C.textMuted, padding: "4px 0" }}>{t.waitingAdapters}</div>
             </PanelSectionRow>
           )}
         </PanelSection>
@@ -580,7 +433,7 @@ function Content() {
         <PanelSectionRow>
           <DropdownItem
             label={t.ipv6Label}
-            description={ipv6StatusHint ?? t.ipv6Desc}
+            description={(status.active ? formatIpv6State(status.ipv6_state, t) : null) ?? t.ipv6Desc}
             rgOptions={[
               { data: "auto", label: t.ipv6Auto },
               { data: "off", label: t.ipv6Off },
@@ -607,7 +460,7 @@ function Content() {
             layout="below"
             description={t.resetRoutesDesc}
             disabled={isBusy}
-            onClick={handleResetRoutes}
+            onClick={() => void runExclusive(t.resetting, () => resetRoutes())}
           >
             {t.resetRoutesBtn}
           </ButtonItem>
@@ -617,11 +470,9 @@ function Content() {
   );
 }
 
-export default definePlugin(() => {
-  return {
-    name: "Net-Merge",
-    titleView: <div className={staticClasses.Title}>Net-Merge</div>,
-    content: <Content />,
-    icon: <FaNetworkWired />,
-  };
-});
+export default definePlugin(() => ({
+  name: "Net-Merge",
+  titleView: <div className={staticClasses.Title}>Net-Merge</div>,
+  content: <Content />,
+  icon: <FaNetworkWired />,
+}));

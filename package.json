@@ -1,6 +1,6 @@
 {
   "name": "decky-net-merge",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Decky Loader plugin to combine Wi-Fi, USB tethering, and Ethernet connections simultaneously using net-merge",
   "type": "module",
   "scripts": {
