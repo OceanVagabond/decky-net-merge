@@ -50,13 +50,36 @@ Download `decky-net-merge.zip` from the [latest release](https://github.com/Ocea
 2. Open the Quick Access Menu (`•••`) → **Decky** → **Net-Merge**.
 3. Enable **Net-Merge**. Parallel multi-connection traffic (such as Steam downloads) is spread across all active links automatically.
 
-> **iPhone tethering:** an iPhone must be paired with the Deck (tap **Trust** on the phone) and this relies on `usbmuxd`, which is included in SteamOS 3.9.5. If your SteamOS build does not ship it, iPhone tethering will not be detected; Android tethering and Ethernet do not depend on it.
+### iPhone USB Tethering (SteamOS Setup)
+
+**Android USB tethering** and **Ethernet** (dock or USB-LAN) work out of the box on SteamOS. **iPhone USB tethering** requires the `usbmuxd` daemon to be running (the `ipheth` kernel driver is already built into SteamOS). Net-Merge intentionally does not modify the read-only SteamOS system partition or install system packages automatically.
+
+Run the steps below once in **Desktop Mode → Konsole** (or over SSH):
+
+1. **Enable `usbmuxd` and load `ipheth`** (if `usbmuxd` is already installed on your SteamOS build, e.g. SteamOS 3.9.5):
+   ```bash
+   sudo modprobe ipheth
+   sudo systemctl enable --now usbmuxd
+   ```
+2. **If you get `Unit usbmuxd.service does not exist`**, install `usbmuxd` from the SteamOS repositories:
+   ```bash
+   sudo steamos-readonly disable
+   sudo pacman-key --init
+   sudo pacman-key --populate archlinux holo
+   sudo pacman -Sy --noconfirm usbmuxd
+   sudo systemctl enable --now usbmuxd
+   sudo steamos-readonly enable
+   ```
+3. **On your iPhone:** unlock the phone, plug it into the Steam Deck via USB, tap **Trust This Computer**, then go to **Settings → Personal Hotspot** and toggle **Allow Others to Join** off and back on (if prompted, choose **USB Only**).
+
+> **Note:** Major SteamOS updates overwrite the root filesystem, so you may need to reinstall `usbmuxd` after an OS upgrade. Once `usbmuxd` is installed and enabled, `ipheth` normally loads automatically when the iPhone is plugged in; if it does not appear after a reboot, run `sudo modprobe ipheth`.
 
 ## Troubleshooting
 
 | What you see | What it means / what to do |
 | --- | --- |
 | **Standby**, 1 link | Net-Merge is running but only one connection is available. Connect a second one to combine speeds. |
+| iPhone USB tether does not appear | iOS requires `usbmuxd` and pairing. Follow [iPhone USB Tethering](#iphone-usb-tethering-steamos-setup). |
 | *No usable network connection found* | No Wi-Fi, Ethernet, or tether with an IPv4 address yet. Connect, then switch Net-Merge on again. With **Auto-start** enabled, Net-Merge waits up to 45 s after boot for the network. |
 | *Another net-merge instance is already running* | A standalone `net-merge` (tray or service) holds the single-instance lock. Stop it first. |
 | Network feels stuck after a crash | Tap **Reset Network Routes**. From Konsole: `sudo /home/deck/homebrew/plugins/decky-net-merge/bin/net-merge cleanup`. |
