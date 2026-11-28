@@ -193,7 +193,11 @@ function AdapterCard({
   const isCooling = adapter.cool_mbps > 0;
   const isOffline = adapter.state === "no internet";
   const isChecking = adapter.state === "checking";
-  const sharePct = Math.round((Math.max(0.05, adapter.weight || 0) / (totalWeight || 1)) * 100);
+  const activeWeight = isOffline || adapter.weight <= 0 ? 0 : adapter.weight;
+  const barWidth =
+    activeWeight > 0 && totalWeight > 0
+      ? Math.max(4, Math.min(100, Math.round((activeWeight / totalWeight) * 100)))
+      : 0;
   const Icon = isPhone ? FaMobileAlt : adapter.name.toLowerCase().startsWith("wl") ? FaWifi : FaEthernet;
   const badgeColor = isOffline ? C.statusError : isCooling ? C.statusStandby : C.textMuted;
   const badgeText = isOffline
@@ -223,7 +227,7 @@ function AdapterCard({
 
       {multiLink && (
         <div style={S.weightTrack}>
-          <div style={{ width: `${Math.max(4, Math.min(100, sharePct))}%`, height: "100%", background: C.steamBlue }} />
+          <div style={{ width: `${barWidth}%`, height: "100%", background: C.steamBlue }} />
         </div>
       )}
     </div>
@@ -316,7 +320,10 @@ function Content() {
   const { adapters } = status;
   const totalDown = adapters.reduce((s, a) => s + a.down_mbps, 0);
   const totalUp = adapters.reduce((s, a) => s + a.up_mbps, 0);
-  const totalWeight = adapters.reduce((s, a) => s + Math.max(0.05, a.weight || 0), 0);
+  const totalWeight = adapters.reduce(
+    (s, a) => s + (a.state === "no internet" || a.weight <= 0 ? 0 : a.weight),
+    0,
+  );
   const multiLinkMode = status.active && adapters.length > 1;
   const singleLinkMode = status.active && adapters.length === 1;
   const hasError = !status.active && Boolean(status.last_error);

@@ -120,7 +120,7 @@ const ru: Translations = {
   gameModeLabel: "Game Mode",
   gameModeDesc: "Изолировать игры и голос от тяжёлых загрузок",
   phoneCoolingLabel: "Phone Cooling",
-  phoneCoolingDesc: "Снижать нагрузку на хотспот при перегреве",
+  phoneCoolingDesc: "Ограничивать скорость модема при длительной нагрузке",
   ipv6Label: "Режим IPv6",
   ipv6Desc: "Авто переключает на IPv4, если IPv6 есть не везде",
   ipv6Auto: "Авто (Рекомендуется)",
@@ -160,13 +160,13 @@ export function formatUptime(sec: number, locale: Locale = "en"): string {
 export function formatIpv6State(raw: string, t: Translations): string | null {
   const lower = (raw || "").trim().toLowerCase();
   if (!lower) return null;
-  if (lower.includes("fall back") || lower.includes("refused")) {
-    return t.ipv6FallbackActive;
-  }
   if (lower.startsWith("off")) {
     return t.ipv6Only;
   }
-  if (lower.startsWith("on") || lower.includes("allowed") || lower.includes("active")) {
+  if (lower.includes("fall back") || lower.includes("refused")) {
+    return t.ipv6FallbackActive;
+  }
+  if (lower.startsWith("on") || lower.includes("balanced") || lower.includes("allowed") || lower.includes("active")) {
     return t.ipv6Active;
   }
   return null;

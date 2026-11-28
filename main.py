@@ -13,13 +13,15 @@ import decky
 NET_MERGE_BIN = os.path.join(decky.DECKY_PLUGIN_DIR, "bin", "net-merge")
 SETTINGS_DIR = decky.DECKY_PLUGIN_SETTINGS_DIR
 RUNTIME_DIR = decky.DECKY_PLUGIN_RUNTIME_DIR
+LOG_DIR = decky.DECKY_PLUGIN_LOG_DIR
 
 PLUGIN_SETTINGS_PATH = os.path.join(SETTINGS_DIR, "settings.json")
 ENGINE_SETTINGS_PATH = os.path.join(RUNTIME_DIR, "settings.json")
 ENGINE_STATUS_PATH = os.path.join(RUNTIME_DIR, "status.json")
-ENGINE_LOG_PATH = os.path.join(RUNTIME_DIR, "net-merge.log")
+ENGINE_LOG_PATH = os.path.join(LOG_DIR, "net-merge.log")
 ENGINE_PID_PATH = os.path.join(RUNTIME_DIR, "engine.pid")
 ENGINE_OFF_PATH = os.path.join(RUNTIME_DIR, "ctl", "off")
+INSTANCE_SOCKET = b"\0net-merge"
 
 VALID_IPV6_MODES = ("auto", "off", "on")
 
@@ -48,6 +50,7 @@ class Plugin:
         self._watch_task: asyncio.Task[None] | None = None
         self._autostart_task: asyncio.Task[None] | None = None
         self._stopping: bool = False
+        self._unloading: bool = False
         self._last_error: str | None = None
 
     @staticmethod
@@ -56,8 +59,8 @@ class Plugin:
             with open("/proc/net/route", "r", encoding="utf-8") as f:
                 for line in f.readlines()[1:]:
                     parts = line.split()
-                    if len(parts) >= 4 and parts[0] not in ("lo", "net-merge"):
-                        if parts[1] == "00000000" and (int(parts[3], 16) & 0x1):
+                    if len(parts) >= 8 and parts[0] not in ("lo", "net-merge"):
+                        if parts[1] == "00000000" and parts[7] == "00000000" and (int(parts[3], 16) & 0x1):
                             return True
         return False
 
@@ -142,7 +145,7 @@ class Plugin:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(0.3)
             try:
-                sock.connect(b"\0net-merge")
+                sock.connect(INSTANCE_SOCKET)
                 return True
             except OSError:
                 return False
@@ -171,7 +174,8 @@ class Plugin:
     def _drop_off_marker() -> None:
         with suppress(OSError):
             os.makedirs(os.path.dirname(ENGINE_OFF_PATH), exist_ok=True)
-            open(ENGINE_OFF_PATH, "wb").close()
+            with open(ENGINE_OFF_PATH, "wb"):
+                pass
 
     def _read_orphan_pids(self) -> list[int]:
         own_pid = self._proc.pid if self._is_proc_alive() and self._proc else None
@@ -305,7 +309,7 @@ class Plugin:
         except asyncio.CancelledError:
             return
 
-        if self._proc is not proc or self._stopping:
+        if self._proc is not proc or self._stopping or self._unloading:
             return
         self._proc = None
         _unlink(ENGINE_PID_PATH)
@@ -340,7 +344,7 @@ class Plugin:
             return False
 
     async def _start_locked(self, settings: dict[str, Any]) -> bool:
-        if self._stopping:
+        if self._stopping or self._unloading:
             return False
         if self._is_proc_alive():
             self._last_error = None
@@ -359,19 +363,26 @@ class Plugin:
                 return False
 
         os.makedirs(RUNTIME_DIR, exist_ok=True)
+        os.makedirs(LOG_DIR, exist_ok=True)
         if self._is_instance_lock_held() or self._read_orphan_pids():
             await self._stop_orphan_engine(wait_timeout=2.0)
-        if not self._is_instance_lock_held():
-            await self._run_cleanup(timeout=2.0)
+        if self._is_instance_lock_held():
+            self._last_error = "Another net-merge instance is already running. Stop it and try again."
+            decky.logger.warning(self._last_error)
+            return False
+
+        await self._run_cleanup(timeout=2.0)
+        if self._stopping or self._unloading:
+            return False
 
         self._sync_engine_settings(settings)
-        _unlink(ENGINE_STATUS_PATH, ENGINE_OFF_PATH, os.path.join(RUNTIME_DIR, "ctl", "quit"))
+        _unlink(ENGINE_STATUS_PATH, ENGINE_OFF_PATH, os.path.join(RUNTIME_DIR, "ctl", "quit"), ENGINE_LOG_PATH)
 
         ipv6 = settings["ipv6"] if settings.get("ipv6") in VALID_IPV6_MODES else "auto"
         phone_cooling = "true" if settings.get("phone_cooling") else "false"
 
         try:
-            with open(ENGINE_LOG_PATH, "wb") as log_fd:
+            with open(ENGINE_LOG_PATH, "ab") as log_fd:
                 proc = await asyncio.create_subprocess_exec(
                     NET_MERGE_BIN,
                     "run",
@@ -385,7 +396,7 @@ class Plugin:
                     ipv6,
                     f"-phone-cooling={phone_cooling}",
                     stdin=asyncio.subprocess.DEVNULL,
-                    stdout=log_fd,
+                    stdout=asyncio.subprocess.DEVNULL,
                     stderr=log_fd,
                     env=self._clean_env(),
                 )
@@ -400,7 +411,7 @@ class Plugin:
 
         for _ in range(15):
             await asyncio.sleep(0.1)
-            if self._stopping or self._read_engine_status() is not None:
+            if self._stopping or self._unloading or self._read_engine_status() is not None:
                 break
             if proc.returncode is not None:
                 self._proc = None
@@ -411,7 +422,7 @@ class Plugin:
                     await self._run_cleanup(timeout=2.0)
                 return False
 
-        if self._stopping:
+        if self._stopping or self._unloading:
             await self._terminate_proc(proc, term_timeout=1.0)
             self._proc = None
             _unlink(ENGINE_PID_PATH)
@@ -450,7 +461,7 @@ class Plugin:
 
         if needs_cleanup:
             await self._run_cleanup(timeout=cleanup_timeout)
-        self._stopping = keep_stopping
+        self._stopping = keep_stopping or self._unloading
 
     def _build_status_response(self, settings: dict[str, Any] | None = None) -> dict[str, Any]:
         cfg = settings if settings is not None else self._load_settings()
@@ -498,7 +509,8 @@ class Plugin:
             self._sync_engine_settings(cfg)
             if key != "auto_start" and self._is_proc_alive():
                 await self._stop_locked()
-                await self._start_locked(cfg)
+                if not self._unloading:
+                    await self._start_locked(cfg)
             return self._build_status_response(cfg)
 
     async def reset_routes(self) -> dict[str, Any]:
@@ -509,7 +521,7 @@ class Plugin:
                 await self._stop_locked()
             await self._run_cleanup()
             self._last_error = None
-            if was_running:
+            if was_running and not self._unloading:
                 await self._start_locked(cfg)
             return self._build_status_response(cfg)
 
@@ -521,11 +533,11 @@ class Plugin:
         try:
             for _ in range(22):
                 await asyncio.sleep(2.0)
-                if self._stopping or self._is_proc_alive():
+                if self._stopping or self._unloading or self._is_proc_alive():
                     return
                 if self._has_ipv4_default_route():
                     async with self._lock:
-                        if not self._stopping and not self._is_proc_alive():
+                        if not self._stopping and not self._unloading and not self._is_proc_alive():
                             cfg = self._load_settings()
                             if cfg["auto_start"]:
                                 decky.logger.info("Auto-starting net-merge after IPv4 route appeared")
@@ -541,14 +553,15 @@ class Plugin:
     async def _main(self) -> None:
         os.makedirs(SETTINGS_DIR, exist_ok=True)
         os.makedirs(RUNTIME_DIR, exist_ok=True)
+        os.makedirs(LOG_DIR, exist_ok=True)
         decky.logger.info("Net-Merge plugin initializing")
         async with self._lock:
-            if self._stopping:
+            if self._stopping or self._unloading:
                 return
             await self._stop_orphan_engine(wait_timeout=2.0)
             await self._run_cleanup(timeout=2.0)
             cfg = self._load_settings()
-            if cfg["auto_start"] and not self._stopping:
+            if cfg["auto_start"] and not self._stopping and not self._unloading:
                 if self._has_ipv4_default_route():
                     decky.logger.info("Auto-starting net-merge on plugin load")
                     await self._start_locked(cfg)
@@ -568,6 +581,7 @@ class Plugin:
 
     async def _unload(self) -> None:
         began = time.monotonic()
+        self._unloading = True
         self._stopping = True
         self._cancel_autostart()
         decky.logger.info("Net-Merge plugin unloading")

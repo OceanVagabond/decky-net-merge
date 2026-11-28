@@ -1,6 +1,4 @@
-# Pure-Go static build (CGO_ENABLED=0) targeting SteamOS Linux x86_64.
-# Because net-merge uses pure Go on Linux (netlink + godbus), the resulting
-# ELF binary has zero dynamic libc dependencies and runs across all SteamOS channels.
+# Static Linux amd64 build (CGO_ENABLED=0)
 FROM golang:1.27-bookworm
 
 ENV GOTOOLCHAIN=auto \

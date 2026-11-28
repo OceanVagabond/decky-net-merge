@@ -62,7 +62,7 @@ jobs:
           cp dist/index.js build-stage/decky-net-merge/dist/
           cp backend/out/net-merge build-stage/decky-net-merge/bin/net-merge
           chmod 755 build-stage/decky-net-merge/bin/net-merge
-          cp main.py package.json plugin.json README.md LICENSE THIRD-PARTY-NOTICES.md build-stage/decky-net-merge/
+          cp main.py package.json plugin.json README.md CHANGELOG.md LICENSE THIRD-PARTY-NOTICES.md build-stage/decky-net-merge/
           (cd build-stage && zip -r9 ../decky-net-merge.zip decky-net-merge)
           unzip -l decky-net-merge.zip
 
@@ -72,16 +72,45 @@ jobs:
           name: decky-net-merge
           path: decky-net-merge.zip
 
+      - name: Extract release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          awk -v ver="$VER" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > release_notes.md
+
+          if [ ! -s release_notes.md ]; then
+            PREV_TAG=$(git tag --sort=-creatordate | grep -v "^${TAG}$" | head -n 1 || true)
+            if [ -n "$PREV_TAG" ]; then
+              git log --no-merges --pretty=format:"- %s (%h)" "${PREV_TAG}..${TAG}" > release_notes.md
+            else
+              git log --no-merges --pretty=format:"- %s (%h)" "${TAG}" > release_notes.md
+            fi
+            echo "" >> release_notes.md
+          fi
+
+          cat >> release_notes.md <<EOF
+
+          ### Manual install (Decky Loader)
+          Enable **Developer Mode** in \`Decky -> Settings -> General\`, then open \`Developer -> Install Plugin from URL\`:
+          \`\`\`text
+          https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/decky-net-merge.zip
+          \`\`\`
+          EOF
+
+          PREV_TAG=$(git tag --sort=-creatordate | grep -v "^${TAG}$" | head -n 1 || true)
+          if [ -n "$PREV_TAG" ]; then
+            printf "\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n" "$GITHUB_REPOSITORY" "$PREV_TAG" "$TAG" >> release_notes.md
+          fi
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          generate_release_notes: true
+          generate_release_notes: false
+          body_path: release_notes.md
           files: decky-net-merge.zip
-          body: |
-            ### Quick install on Steam Deck (Decky Loader)
-            `•••` → **Decky** → **Settings** → **General** → enable **Developer Mode**, then
-            **Developer** → **Install Plugin from URL** and paste:
-            ```
-            https://github.com/OceanVagabond/decky-net-merge/releases/latest/download/decky-net-merge.zip
-            ```

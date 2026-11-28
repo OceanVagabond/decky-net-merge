@@ -30,12 +30,12 @@ SOFTWARE.
 ```
 
 Go libraries linked into `net-merge` (see `backend/src/net-merge/THIRD-PARTY-NOTICES.md`):
-- `tun2socks` (`https://github.com/xjasonlyu/tun2socks`) — MIT
-- `gVisor netstack` (`https://github.com/google/gvisor`) — Apache-2.0
-- `wireguard-go` (`https://git.zx2c4.com/wireguard-go`) — MIT
-- `fyne.io/systray` (`https://github.com/fyne-io/systray`) — Apache-2.0
-- `vishvananda/netlink` (`https://github.com/vishvananda/netlink`) — Apache-2.0
-- `golang.org/x/sys`, `golang.org/x/net`, `golang.org/x/time` — BSD-3-Clause
+- `tun2socks` (`https://github.com/xjasonlyu/tun2socks`) - MIT
+- `gVisor netstack` (`https://github.com/google/gvisor`) - Apache-2.0
+- `wireguard-go` (`https://git.zx2c4.com/wireguard-go`) - MIT
+- `fyne.io/systray` (`https://github.com/fyne-io/systray`) - Apache-2.0
+- `vishvananda/netlink` (`https://github.com/vishvananda/netlink`) - Apache-2.0
+- `golang.org/x/sys`, `golang.org/x/net`, `golang.org/x/time` - BSD-3-Clause
 
 ---
 

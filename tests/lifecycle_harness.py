@@ -6,10 +6,11 @@ No root, no real network, no Decky required. Process-based checks (orphan handli
 need /proc and are skipped on platforms without it (macOS).
 """
 import asyncio
+import atexit
 import importlib.util
 import logging
 import os
-import signal
+import shutil
 import stat
 import subprocess
 import sys
@@ -20,6 +21,8 @@ import types
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAIN_PY = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "main.py")
 ROOT = tempfile.mkdtemp(prefix="nm-harness-")
+atexit.register(shutil.rmtree, ROOT, True)
+
 PLUGIN_DIR = os.path.join(ROOT, "plugin")
 SETTINGS = os.path.join(ROOT, "settings")
 RUNTIME = os.path.join(ROOT, "runtime")
@@ -47,6 +50,7 @@ sys.modules["decky"] = decky
 spec = importlib.util.spec_from_file_location("plugin_main", MAIN_PY)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
+mod.INSTANCE_SOCKET = f"\0net-merge-harness-{os.getpid()}".encode("utf-8")
 
 ENGINE = os.path.join(PLUGIN_DIR, "bin", "net-merge")
 HAS_PROC = os.path.isdir("/proc/self")
@@ -135,7 +139,12 @@ async def scenario_toggle() -> None:
     c = await p.set_service_state(True)
     d = await p.set_service_state(False)
     states = [a["active"], b["active"], c["active"], d["active"]]
-    record("toggle sequence", states == [True, False, True, False] and not p._is_proc_alive(), f"states={states}")
+    log_in_logdir = os.path.dirname(mod.ENGINE_LOG_PATH) == LOGS and os.path.isfile(mod.ENGINE_LOG_PATH)
+    record(
+        "toggle sequence",
+        states == [True, False, True, False] and not p._is_proc_alive() and log_in_logdir,
+        f"states={states} log_in_logdir={log_in_logdir}",
+    )
 
 
 async def scenario_clean_exit() -> None:
@@ -179,18 +188,25 @@ async def scenario_orphan() -> None:
     write_engine("polite")
     p = mod.Plugin()
     orphan = subprocess.Popen(
-        [ENGINE, "run", "-state-dir", RUNTIME, "-log", os.path.join(RUNTIME, "orphan.log")],
+        [ENGINE, "run", "-state-dir", RUNTIME, "-log", os.path.join(LOGS, "orphan.log")],
         start_new_session=True,
     )
-    await asyncio.sleep(0.4)
-    p._write_pid_file(orphan.pid)
-    found = p._read_orphan_pids()
-    stopped = await p._stop_orphan_engine(wait_timeout=2.0)
-    await asyncio.sleep(0.2)
-    gone = orphan.poll() is not None
-    record("orphan engine is stopped", found == [orphan.pid] and stopped and gone, f"found={found} stopped={stopped} gone={gone}")
-    if not gone:
-        orphan.kill()
+    try:
+        await asyncio.sleep(0.4)
+        p._write_pid_file(orphan.pid)
+        found = p._read_orphan_pids()
+        stopped = await p._stop_orphan_engine(wait_timeout=2.0)
+        await asyncio.sleep(0.2)
+        gone = orphan.poll() is not None
+        record(
+            "orphan engine is stopped",
+            found == [orphan.pid] and stopped and gone,
+            f"found={found} stopped={stopped} gone={gone}",
+        )
+    finally:
+        if orphan.poll() is None:
+            orphan.kill()
+        orphan.wait()
 
 
 async def scenario_pid_reuse() -> None:
@@ -200,19 +216,24 @@ async def scenario_pid_reuse() -> None:
         return
     p = mod.Plugin()
     bystander = subprocess.Popen(["sleep", "30"])
+    decoy = subprocess.Popen(["bash", "-c", "sleep 30 # net-merge run", "net-merge"])
     try:
-        # (1) PID of an unrelated process whose argv even mentions "net-merge"
-        decoy = subprocess.Popen(["bash", "-c", "sleep 30 # net-merge run", "net-merge"])
         results_found = []
         for victim in (bystander.pid, decoy.pid, os.getpid()):
             p._write_pid_file(victim)
             results_found.append(p._read_orphan_pids())
         await p._stop_orphan_engine(wait_timeout=0.3)
         survived = bystander.poll() is None and decoy.poll() is None
-        record("recycled PIDs are never signalled", all(r == [] for r in results_found) and survived, f"candidates={results_found} survived={survived}")
-        decoy.kill()
+        record(
+            "recycled PIDs are never signalled",
+            all(r == [] for r in results_found) and survived,
+            f"candidates={results_found} survived={survived}",
+        )
     finally:
-        bystander.kill()
+        for proc in (decoy, bystander):
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
 
 
 async def main() -> None:

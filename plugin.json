@@ -5,7 +5,7 @@
   "api_version": 1,
   "publish": {
     "tags": ["root", "network", "utility"],
-    "description": "Combine Wi-Fi, USB tethering, and Ethernet connections simultaneously for faster downloads and stable gaming.",
+    "description": "Split multi-connection traffic across Wi-Fi, USB tethering, and Ethernet using net-merge.",
     "image": "https://raw.githubusercontent.com/OceanVagabond/decky-net-merge/main/assets/screenshot.png"
   }
 }
